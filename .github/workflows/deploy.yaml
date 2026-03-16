@@ -1,0 +1,55 @@
+name: Deploy Agent (Reusable Template)
+
+on:
+  workflow_call:
+    inputs:
+      service_account:
+        description: 'Service Account email for GCP deployment'
+        required: true
+        type: string
+      gemini_app_id:
+        description: 'Gemini Enterprise App ID for automatic publishing'
+        required: false
+        type: string
+    secrets:
+      wif_provider:
+        description: 'Workload Identity Federation Provider ID'
+        required: true
+
+jobs:
+  test-and-deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: 'read'
+      id-token: 'write'
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - id: 'auth'
+      uses: 'google-github-actions/auth@v2'
+      with:
+        workload_identity_provider: '${{ secrets.wif_provider }}'
+        service_account: '${{ inputs.service_account }}'
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.10'
+
+    - name: Install uv and dependencies
+      run: |
+        pip install uv==0.8.13
+        uv venv
+        uv pip install -r app/requirements.txt
+
+    - name: Run Evaluation
+      run: |
+        uv run adk eval ./app tests/eval/evalsets/basic.evalset.json --config_file_path=tests/eval/test_config.json
+
+    - name: Deploy
+      if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+      env:
+        DISCOVERY_ENGINE_ENGINE_ID: ${{ inputs.gemini_app_id }}
+      run: |
+        uv run make deploy
